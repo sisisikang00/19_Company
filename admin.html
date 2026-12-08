@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>SIRON 관리자</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:"Noto Sans KR",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f4f5f7;color:#1c2024;line-height:1.6}
+.wrap{max-width:960px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:1.3rem;margin:0}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.card{background:#fff;border:1px solid #dfe2e6;border-radius:12px;padding:16px;margin-bottom:12px}
+label{display:block;font-size:.85rem;color:#5b6168;margin:10px 0 4px}
+input,select,textarea,button{font:inherit}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid #c9ced4;border-radius:8px;background:#fff}
+textarea{min-height:70px;resize:vertical}
+button{padding:9px 16px;border:0;border-radius:8px;background:#1c2024;color:#fff;cursor:pointer}
+button.ghost{background:#fff;color:#1c2024;border:1px solid #c9ced4}
+button:disabled{opacity:.5;cursor:default}
+.login{max-width:380px;margin:12vh auto 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.muted{color:#6b7280;font-size:.85rem}
+.err{color:#b42318;font-size:.9rem;min-height:1.4em}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.78rem}
+.new{background:#ffe9e5;color:#b42318}.working{background:#fff4d6;color:#8a5b00}.done{background:#e3f6e8;color:#1b6b34}
+dl{display:grid;grid-template-columns:90px 1fr;gap:4px 12px;margin:10px 0}
+dt{color:#6b7280;font-size:.85rem}dd{margin:0;word-break:break-all;white-space:pre-wrap}
+.top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section id="login" class="card login hidden">
+    <h1>SIRON 관리자</h1>
+    <p class="muted">관리자로 등록된 이메일만 접수 내역을 볼 수 있어요.</p>
+    <form id="login-form">
+      <label for="email">이메일</label><input id="email" type="email" autocomplete="username" required>
+      <label for="password">비밀번호</label><input id="password" type="password" autocomplete="current-password" required minlength="8">
+      <p class="err" id="login-err" role="alert"></p>
+      <div class="row"><button type="submit" id="login-btn">로그인</button><button type="button" class="ghost" id="signup-btn">처음이면 가입</button><button type="button" class="ghost" id="reset-btn">비밀번호 재설정</button></div>
+    </form>
+  </section>
+
+  <section id="newpw" class="card login hidden">
+    <h1>새 비밀번호 설정</h1>
+    <form id="newpw-form"><label for="np">새 비밀번호 (8자 이상)</label><input id="np" type="password" autocomplete="new-password" required minlength="8">
+    <p class="err" id="np-err" role="alert"></p><button type="submit">저장</button></form>
+  </section>
+
+  <section id="panel" class="hidden">
+    <header><h1>SIRON 접수 내역</h1><div class="row"><span class="muted" id="who"></span><button class="ghost" id="reload">새로고침</button><button class="ghost" id="logout">로그아웃</button></div></header>
+    <div class="card row"><label for="filter" style="margin:0">상태</label><select id="filter" style="width:auto"><option value="">전체</option><option value="new">신규</option><option value="working">처리중</option><option value="done">완료</option></select><span class="muted" id="count"></span></div>
+    <p class="err" id="panel-err" role="alert"></p>
+    <div id="list"></div>
+  </section>
+</div>
+
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+const SUPABASE_URL='https://gnvjphpamqhcrgndbvfh.supabase.co';
+const SUPABASE_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdudmpwaHBhbXFoY3JnbmRidmZoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjkyMTYsImV4cCI6MjExMTgwNTIxNn0.o4hyvGgriV89qj1nXYbymCnst2efoxubwU3NYmDLF54';
+const TABLE='inquiries';
+const FIELDS=[["inquiry_type", "문의 유형"], ["name", "이름"], ["company", "회사명"], ["phone", "연락처"], ["email", "이메일"], ["message", "문의 내용"]];
+const STATUS={new:'신규',working:'처리중',done:'완료'};
+const sb=createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);
+const show=name=>{for(const id of ['login','newpw','panel'])$(id).classList.toggle('hidden',id!==name)};
+let rows=[];
+
+function fmt(iso){return new Date(iso).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})}
+function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==='class')e.className=v;else e[k]=v}for(const kid of kids)e.append(kid);return e}
+
+async function load(){
+  $('panel-err').textContent='';
+  const f=$('filter').value;
+  let q=sb.from(TABLE).select('*').order('created_at',{ascending:false}).limit(300);
+  if(f)q=q.eq('status',f);
+  const {data,error}=await q;
+  if(error){$('panel-err').textContent='목록을 불러오지 못했어요. 관리자로 등록된 계정인지 확인해 주세요.';rows=[];render();return}
+  rows=data;render();
+}
+function render(){
+  const box=$('list');box.replaceChildren();
+  $('count').textContent=`${rows.length}건`;
+  if(!rows.length){box.append(el('p',{class:'muted',textContent:'접수 내역이 없어요.'}));return}
+  for(const r of rows){
+    const badge=el('span',{class:'badge '+r.status,textContent:STATUS[r.status]||r.status});
+    const dl=el('dl');
+    for(const[key,label]of FIELDS){const v=r[key];if(v===null||v===''||v===undefined)continue;dl.append(el('dt',{textContent:label}),el('dd',{textContent:String(v)}))}
+    const sel=el('select',{});for(const[k,v]of Object.entries(STATUS)){const o=el('option',{value:k,textContent:v});if(k===r.status)o.selected=true;sel.append(o)}
+    const memo=el('textarea',{value:r.memo||'',placeholder:'메모 (관리자만 보입니다)'});
+    const msg=el('span',{class:'muted'});
+    const save=el('button',{textContent:'저장'});
+    save.onclick=async()=>{save.disabled=true;msg.textContent='';
+      const {error}=await sb.from(TABLE).update({status:sel.value,memo:memo.value.trim()||null}).eq('id',r.id);
+      save.disabled=false;msg.textContent=error?'저장하지 못했어요.':'저장했어요.';
+      if(!error){r.status=sel.value;badge.className='badge '+r.status;badge.textContent=STATUS[r.status]}};
+    box.append(el('div',{class:'card'},el('div',{class:'top'},el('strong',{textContent:fmt(r.created_at)}),badge),dl,el('div',{class:'row'},sel,save,msg),memo));
+  }
+}
+async function enter(session){
+  $('who').textContent=session.user.email;show('panel');await load();
+}
+$('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-err').textContent='';$('login-btn').disabled=true;
+  const {data,error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
+  $('login-btn').disabled=false;
+  if(error){$('login-err').textContent='로그인하지 못했어요. 이메일과 비밀번호를 확인해 주세요.';return}
+  enter(data.session)});
+$('signup-btn').onclick=async()=>{$('login-err').textContent='';
+  const email=$('email').value.trim(),password=$('password').value;
+  if(!email||password.length<8){$('login-err').textContent='이메일과 8자 이상의 비밀번호를 입력해 주세요.';return}
+  const {error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.href}});
+  $('login-err').textContent=error?'가입하지 못했어요. 이미 가입했다면 로그인해 주세요.':'확인 메일을 보냈어요. 메일의 링크를 누른 뒤 로그인해 주세요.'};
+$('reset-btn').onclick=async()=>{$('login-err').textContent='';
+  const email=$('email').value.trim();if(!email){$('login-err').textContent='이메일을 먼저 입력해 주세요.';return}
+  const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.href});
+  $('login-err').textContent=error?'메일을 보내지 못했어요.':'재설정 메일을 보냈어요. 메일의 링크를 눌러 주세요.'};
+$('newpw-form').addEventListener('submit',async e=>{e.preventDefault();
+  const {error}=await sb.auth.updateUser({password:$('np').value});
+  if(error){$('np-err').textContent='저장하지 못했어요. 다시 시도해 주세요.';return}
+  const {data}=await sb.auth.getSession();data.session?enter(data.session):show('login')});
+$('logout').onclick=async()=>{await sb.auth.signOut();rows=[];show('login')};
+$('reload').onclick=load;$('filter').onchange=load;
+sb.auth.onAuthStateChange((ev)=>{if(ev==='PASSWORD_RECOVERY')show('newpw')});
+const {data:{session}}=await sb.auth.getSession();
+if(session&&!location.hash.includes('type=recovery'))enter(session);else if(!location.hash.includes('type=recovery'))show('login');
+</script>
+</body>
+</html>
